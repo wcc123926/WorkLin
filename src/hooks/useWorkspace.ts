@@ -24,7 +24,7 @@ export const useWorkspace = () => {
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   
-  const autosaveTimerRef = useRef<ReturnType<typeof setTimeout | null>(null);
+  const autosaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastSavedWorkspaceRef = useRef<Workspace | null>(null);
 
   useEffect(() => {

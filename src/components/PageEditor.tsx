@@ -577,9 +577,7 @@ const SaveStatusIndicator: React.FC<SaveStatusIndicatorProps> = ({
       const timer = setTimeout(() => setShowIndicator(false), 2000);
       return () => clearTimeout(timer);
     }
-    if (saveStatus !== 'saved') {
-      setShowIndicator(true);
-    }
+    setShowIndicator(true);
   }, [saveStatus]);
 
   if (!showIndicator && saveStatus === 'saved') return null;
