@@ -49,11 +49,19 @@ export const Workspace: React.FC = () => {
     saveStatus,
     hasUnsavedChanges,
     forceSave,
+    simulateSaveError,
+    toggleSaveErrorMode,
   } = useWorkspace();
 
   const { toast } = useToast();
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const isMobile = useIsMobile();
+
+  useEffect(() => {
+    if (isMobile) {
+      setSidebarOpen(false);
+    }
+  }, [isMobile]);
 
   const recentPages = useMemo(() => getRecentPages(), [getRecentPages]);
   const favoritePages = useMemo(() => getFavoritePages(), [getFavoritePages]);
@@ -95,12 +103,6 @@ export const Workspace: React.FC = () => {
   }, [forceSave, toast]);
 
   useEffect(() => {
-    if (window.innerWidth < 1024 && currentPageId) {
-      setSidebarOpen(false);
-    }
-  }, [currentPageId]);
-
-  useEffect(() => {
     if (currentPageId) {
       updateLastOpened(currentPageId);
     }
@@ -122,6 +124,9 @@ export const Workspace: React.FC = () => {
   const handleSelectPage = (pageId: string | null) => {
     if (pageId) {
       setCurrentPageId(pageId);
+      if (isMobile) {
+        setSidebarOpen(false);
+      }
       if (isAnalyticsView || isSearchView || isWebhooksView) {
         navigate('/app');
       }

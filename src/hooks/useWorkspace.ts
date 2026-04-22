@@ -23,6 +23,8 @@ export const useWorkspace = () => {
   const [isLoading, setIsLoading] = useState(true);
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+  const [simulateSaveError, setSimulateSaveError] = useState(false);
+  const [recentPagesTrigger, setRecentPagesTrigger] = useState(0);
   
   const autosaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastSavedWorkspaceRef = useRef<Workspace | null>(null);
@@ -66,6 +68,15 @@ export const useWorkspace = () => {
 
   const performSave = useCallback((workspaceToSave: Workspace) => {
     setSaveStatus('saving');
+    
+    if (simulateSaveError) {
+      setTimeout(() => {
+        console.error('Save failed (simulated for testing)');
+        setSaveStatus('error');
+      }, 500);
+      return;
+    }
+    
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(workspaceToSave));
       lastSavedWorkspaceRef.current = JSON.parse(JSON.stringify(workspaceToSave));
@@ -77,10 +88,11 @@ export const useWorkspace = () => {
       console.error('Save error:', error);
       setSaveStatus('error');
     }
-  }, []);
+  }, [simulateSaveError]);
 
   const scheduleAutoSave = useCallback((workspaceToSave: Workspace) => {
     setHasUnsavedChanges(true);
+    setSaveStatus('idle');
     
     if (autosaveTimerRef.current) {
       clearTimeout(autosaveTimerRef.current);
@@ -103,9 +115,14 @@ export const useWorkspace = () => {
   const forceSave = useCallback(() => {
     if (autosaveTimerRef.current) {
       clearTimeout(autosaveTimerRef.current);
+      autosaveTimerRef.current = null;
     }
     performSave(workspace);
   }, [workspace, performSave]);
+
+  const toggleSaveErrorMode = useCallback(() => {
+    setSimulateSaveError(prev => !prev);
+  }, []);
 
   const initializeDefault = () => {
     const defaultPage: Page = {
@@ -266,6 +283,7 @@ export const useWorkspace = () => {
       let recentPages: string[] = recentStr ? JSON.parse(recentStr) : [];
       recentPages = [pageId, ...recentPages.filter(id => id !== pageId)].slice(0, 20);
       localStorage.setItem(RECENT_PAGES_KEY, JSON.stringify(recentPages));
+      setRecentPagesTrigger(prev => prev + 1);
     } catch (e) {
       console.error('Failed to update recent pages:', e);
     }
@@ -283,7 +301,7 @@ export const useWorkspace = () => {
     } catch (e) {
       return [];
     }
-  }, [workspace.pages]);
+  }, [workspace.pages, recentPagesTrigger]);
 
   const getFavoritePages = useCallback((): Page[] => {
     return workspace.pages.filter((p) => !p.isArchived && p.isFavorite);
@@ -494,5 +512,7 @@ export const useWorkspace = () => {
     saveStatus,
     hasUnsavedChanges,
     forceSave,
+    simulateSaveError,
+    toggleSaveErrorMode,
   };
 };
