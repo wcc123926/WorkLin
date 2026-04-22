@@ -78,7 +78,7 @@ interface PageItemProps {
   onSelect: () => void;
   onDelete?: () => void;
   onToggleFavorite?: () => void;
-  onUpdateIcon?: (icon: string) => void;
+  onUpdateIcon?: (pageId: string, icon: string) => void;
   showFavorite?: boolean;
 }
 

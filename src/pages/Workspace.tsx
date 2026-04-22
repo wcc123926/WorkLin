@@ -58,14 +58,20 @@ export const Workspace: React.FC = () => {
   const recentPages = useMemo(() => getRecentPages(), [getRecentPages]);
   const favoritePages = useMemo(() => getFavoritePages(), [getFavoritePages]);
 
+  const isLocalDev = import.meta.env.DEV || 
+  import.meta.env.VITE_FIREBASE_PROJECT_ID === 'local-dev-project';
+
   useEffect(() => {
+    if (isLocalDev) {
+      return;
+    }
     const unsubscribe = subscribeToAuth((user) => {
       if (!user) {
         navigate('/login');
       }
     });
     return () => unsubscribe();
-  }, [navigate]);
+  }, [navigate, isLocalDev]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
