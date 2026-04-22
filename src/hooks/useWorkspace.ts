@@ -1,18 +1,15 @@
-import { useState, useEffect } from 'react';
-// This is the main hook for managing the workspace state (pages, blocks, etc.).
-// It handles loading/saving to localStorage and provides functions for all CRUD operations.
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { Workspace, Page, Block, BlockType } from '../types/workspace';
 import { Template } from '../types/template';
 import { createVersion } from '../lib/firebase/history';
 import { triggerWebhooks } from '../lib/integrations/webhooks';
-// Note: Search indexing is now client-side only (MiniSearch) - no Firestore writes needed
 
 const STORAGE_KEY = 'worklin-workspace';
+const RECENT_PAGES_KEY = 'worklin-recent-pages';
+const AUTOSAVE_DEBOUNCE_MS = 2000;
+const FORCE_SAVE_FAILURE_KEY = 'worklin-force-save-failure';
 
 export const useWorkspace = () => {
-  // Initialize the workspace state.
-  // We start with a default structure including an ID, name, and empty arrays for members and pages.
-  // FIX 1: Initialize with a complete Workspace object, not just { pages: [] }
   const [workspace, setWorkspace] = useState<Workspace>({
     id: 'default',
     name: 'My Workspace',
@@ -24,23 +21,24 @@ export const useWorkspace = () => {
   });
 
   const [currentPageId, setCurrentPageId] = useState<string | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+  const [recentPagesVersion, setRecentPagesVersion] = useState(0);
+  
+  const autosaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastSavedWorkspaceRef = useRef<Workspace | null>(null);
 
-  // Load data from localStorage when the component mounts.
-  // We need to carefully parse the JSON and convert date strings back into Date objects.
   useEffect(() => {
     const saved = localStorage.getItem(STORAGE_KEY);
     if (saved) {
       try {
         const parsed = JSON.parse(saved);
 
-        // FIX 2: Reconstruct the full object and handle date conversions for the root object too.
-        // We use spread (...parsed) to keep id, name, etc., then overwrite dates with new Date().
-        // We also loop through pages to fix their date fields.
         const workspaceWithDates: Workspace = {
           ...parsed,
           createdAt: new Date(parsed.createdAt || Date.now()),
           updatedAt: new Date(parsed.updatedAt || Date.now()),
-          // Ensure these exist if loading from an older version of data
           id: parsed.id || 'default',
           name: parsed.name || 'My Workspace',
           ownerId: parsed.ownerId || 'local-user',
@@ -49,13 +47,13 @@ export const useWorkspace = () => {
             ...page,
             createdAt: new Date(page.createdAt),
             updatedAt: new Date(page.updatedAt),
+            lastOpenedAt: page.lastOpenedAt ? new Date(page.lastOpenedAt) : undefined,
           })),
         };
         setWorkspace(workspaceWithDates);
+        lastSavedWorkspaceRef.current = workspaceWithDates;
 
-        // If we have pages, set the first one as active
         if (workspaceWithDates.pages.length > 0) {
-          // Only set if not already set (or purely reset)
           setCurrentPageId(workspaceWithDates.pages[0].id);
         }
       } catch (error) {
@@ -63,22 +61,59 @@ export const useWorkspace = () => {
         initializeDefault();
       }
     } else {
-      // If no data exists, load the default template
       initializeDefault();
+    }
+    setIsLoading(false);
+  }, []);
+
+  const performSave = useCallback((workspaceToSave: Workspace) => {
+    setSaveStatus('saving');
+    try {
+      const forceFailure = localStorage.getItem(FORCE_SAVE_FAILURE_KEY) === 'true';
+      if (forceFailure) {
+        throw new Error('Simulated save failure for testing');
+      }
+      
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(workspaceToSave));
+      lastSavedWorkspaceRef.current = JSON.parse(JSON.stringify(workspaceToSave));
+      setSaveStatus('saved');
+      setHasUnsavedChanges(false);
+      
+      setTimeout(() => setSaveStatus('idle'), 2000);
+    } catch (error) {
+      console.error('Save error:', error);
+      setSaveStatus('error');
     }
   }, []);
 
-  // Auto-save the workspace state to localStorage whenever it changes.
-  // This ensures user data persists across refreshes.
-  // Note: Search indexing is now client-side only (MiniSearch) - no Firestore writes needed here.
-  useEffect(() => {
-    if (workspace.pages.length > 0) {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(workspace));
+  const scheduleAutoSave = useCallback((workspaceToSave: Workspace) => {
+    setHasUnsavedChanges(true);
+    
+    if (autosaveTimerRef.current) {
+      clearTimeout(autosaveTimerRef.current);
     }
-  }, [workspace]);
 
-  // Sets up the default workspace state if nothing is found in storage.
-  // Creates a welcome page with some introductory blocks.
+    autosaveTimerRef.current = setTimeout(() => {
+      performSave(workspaceToSave);
+    }, AUTOSAVE_DEBOUNCE_MS);
+  }, [performSave]);
+
+  useEffect(() => {
+    if (!isLoading && workspace.pages.length > 0 && lastSavedWorkspaceRef.current) {
+      const hasChanges = JSON.stringify(workspace) !== JSON.stringify(lastSavedWorkspaceRef.current);
+      if (hasChanges) {
+        scheduleAutoSave(workspace);
+      }
+    }
+  }, [workspace, isLoading, scheduleAutoSave]);
+
+  const forceSave = useCallback(() => {
+    if (autosaveTimerRef.current) {
+      clearTimeout(autosaveTimerRef.current);
+    }
+    performSave(workspace);
+  }, [workspace, performSave]);
+
   const initializeDefault = () => {
     const defaultPage: Page = {
       id: '1',
@@ -94,7 +129,6 @@ export const useWorkspace = () => {
       updatedAt: new Date(),
     };
 
-    // FIX 3: Set a full Workspace object
     const defaultWorkspace: Workspace = {
       id: 'ws-default',
       name: 'My Workspace',
@@ -105,13 +139,13 @@ export const useWorkspace = () => {
       updatedAt: new Date(),
     };
 
-    // Auto-seed block removed as per user request (legacy cleanup)
     if (localStorage.getItem('worklin_local_seeded')) {
       localStorage.removeItem('worklin_local_seeded');
     }
 
     setWorkspace(defaultWorkspace);
     setCurrentPageId('1');
+    lastSavedWorkspaceRef.current = defaultWorkspace;
   };
 
   const addPage = (title: string = 'Untitled Page', icon: string = '📝', templateBlocks: any[] = []) => {
@@ -133,16 +167,19 @@ export const useWorkspace = () => {
       createdAt: new Date(),
       updatedAt: new Date(),
       workspaceId: workspace.id,
+      lastOpenedAt: new Date(),
     };
 
-    setWorkspace((prev) => ({
-      ...prev,
-      pages: [...prev.pages, newPage],
+    const updatedWorkspace = {
+      ...workspace,
+      pages: [...workspace.pages, newPage],
       updatedAt: new Date()
-    }));
-    setCurrentPageId(newPage.id);
+    };
 
-    // Trigger webhook for page creation
+    setWorkspace(updatedWorkspace);
+    setCurrentPageId(newPage.id);
+    addToRecentPages(newPage.id);
+
     if (workspace.id) {
       triggerWebhooks(workspace.id, 'page.created', {
         event: 'page.created',
@@ -163,7 +200,6 @@ export const useWorkspace = () => {
   const deletePage = (pageId: string) => {
     const page = workspace.pages.find(p => p.id === pageId);
 
-    // Mark as archived instead of deleting
     setWorkspace((prev) => ({
       ...prev,
       pages: prev.pages.map((p) =>
@@ -171,13 +207,11 @@ export const useWorkspace = () => {
       ),
       updatedAt: new Date()
     }));
-    // If current page is deleted, clear selection to show home/empty state
     if (currentPageId === pageId) {
       const remaining = workspace.pages.filter((p) => p.id !== pageId && !p.isArchived);
       setCurrentPageId(remaining.length > 0 ? remaining[0].id : null);
     }
 
-    // Trigger webhook for page deletion
     if (workspace.id && page) {
       console.log('[useWorkspace] Triggering webhook for page.deleted', { pageId: pageId, workspaceId: workspace.id });
       triggerWebhooks(workspace.id, 'page.deleted', {
@@ -212,6 +246,67 @@ export const useWorkspace = () => {
     }
   };
 
+  const toggleFavorite = (pageId: string) => {
+    setWorkspace((prev) => ({
+      ...prev,
+      pages: prev.pages.map((p) =>
+        p.id === pageId ? { ...p, isFavorite: !p.isFavorite, updatedAt: new Date() } : p
+      ),
+      updatedAt: new Date()
+    }));
+  };
+
+  const updateLastOpened = (pageId: string) => {
+    setWorkspace((prev) => ({
+      ...prev,
+      pages: prev.pages.map((p) =>
+        p.id === pageId ? { ...p, lastOpenedAt: new Date() } : p
+      ),
+      updatedAt: new Date()
+    }));
+    addToRecentPages(pageId);
+  };
+
+  const addToRecentPages = (pageId: string) => {
+    try {
+      const recentStr = localStorage.getItem(RECENT_PAGES_KEY);
+      let recentPages: string[] = recentStr ? JSON.parse(recentStr) : [];
+      recentPages = [pageId, ...recentPages.filter(id => id !== pageId)].slice(0, 20);
+      localStorage.setItem(RECENT_PAGES_KEY, JSON.stringify(recentPages));
+      setRecentPagesVersion(prev => prev + 1);
+    } catch (e) {
+      console.error('Failed to update recent pages:', e);
+    }
+  };
+
+  const getRecentPages = useCallback((): Page[] => {
+    try {
+      const recentStr = localStorage.getItem(RECENT_PAGES_KEY);
+      if (!recentStr) return [];
+      const recentIds: string[] = JSON.parse(recentStr);
+      const activePages = workspace.pages.filter((p) => !p.isArchived);
+      return recentIds
+        .map(id => activePages.find(p => p.id === id))
+        .filter((p): p is Page => p !== undefined);
+    } catch (e) {
+      return [];
+    }
+  }, [workspace.pages, recentPagesVersion]);
+
+  const getFavoritePages = useCallback((): Page[] => {
+    return workspace.pages.filter((p) => !p.isArchived && p.isFavorite);
+  }, [workspace.pages]);
+
+  const toggleSaveFailureMode = useCallback(() => {
+    const current = localStorage.getItem(FORCE_SAVE_FAILURE_KEY) === 'true';
+    localStorage.setItem(FORCE_SAVE_FAILURE_KEY, (!current).toString());
+    return !current;
+  }, []);
+
+  const getSaveFailureMode = useCallback(() => {
+    return localStorage.getItem(FORCE_SAVE_FAILURE_KEY) === 'true';
+  }, []);
+
   const updatePageTitle = (pageId: string, title: string) => {
     const oldPage = workspace.pages.find(p => p.id === pageId);
     if (!oldPage) return;
@@ -224,13 +319,11 @@ export const useWorkspace = () => {
       updatedAt: new Date()
     }));
 
-    // Create version history entry
     const newPage = { ...oldPage, title, updatedAt: new Date() };
     createVersion(pageId, oldPage, newPage, 'local-user', 'Local User').catch(err => {
       console.error('Failed to create version:', err);
     });
 
-    // Trigger webhook for page update
     if (workspace.id) {
       console.log('[useWorkspace] Triggering webhook for page.updated', { pageId: pageId, workspaceId: workspace.id });
       triggerWebhooks(workspace.id, 'page.updated', {
@@ -245,7 +338,7 @@ export const useWorkspace = () => {
 
   const updatePageIcon = (pageId: string, icon: string) => {
     setWorkspace((prev) => ({
-      ...prev, // Spread prev
+      ...prev,
       pages: prev.pages.map((p) =>
         p.id === pageId ? { ...p, icon, updatedAt: new Date() } : p
       ),
@@ -257,7 +350,6 @@ export const useWorkspace = () => {
     const oldPage = workspace.pages.find(p => p.id === pageId);
     if (!oldPage) return;
 
-    // Use null instead of undefined for Firestore compatibility
     const coverValue = cover || null;
 
     setWorkspace((prev) => ({
@@ -268,7 +360,6 @@ export const useWorkspace = () => {
       updatedAt: new Date()
     }));
 
-    // Create version history entry
     const newPage = { ...oldPage, cover: coverValue as any, updatedAt: new Date() };
     createVersion(pageId, oldPage, newPage, 'local-user', 'Local User').catch(err => {
       console.error('Failed to create version:', err);
@@ -288,7 +379,7 @@ export const useWorkspace = () => {
     };
 
     setWorkspace((prev) => ({
-      ...prev, // Spread prev
+      ...prev,
       pages: prev.pages.map((p) =>
         p.id === pageId
           ? {
@@ -301,7 +392,6 @@ export const useWorkspace = () => {
       updatedAt: new Date()
     }));
 
-    // Trigger webhook for block creation
     if (workspace.id) {
       console.log('[useWorkspace] Triggering webhook for block.created', { pageId: pageId, blockId: newBlock.id, workspaceId: workspace.id });
       triggerWebhooks(workspace.id, 'block.created', {
@@ -320,7 +410,7 @@ export const useWorkspace = () => {
     const block = page?.blocks.find(b => b.id === blockId);
 
     setWorkspace((prev) => ({
-      ...prev, // Spread prev
+      ...prev,
       pages: prev.pages.map((p) =>
         p.id === pageId
           ? {
@@ -335,7 +425,6 @@ export const useWorkspace = () => {
       updatedAt: new Date()
     }));
 
-    // Trigger webhook for block update
     if (workspace.id && block) {
       const updatedBlock = { ...block, ...updates };
       console.log('[useWorkspace] Triggering webhook for block.updated', { pageId: pageId, blockId: blockId, workspaceId: workspace.id });
@@ -355,7 +444,7 @@ export const useWorkspace = () => {
     const block = page?.blocks.find(b => b.id === blockId);
 
     setWorkspace((prev) => ({
-      ...prev, // Spread prev
+      ...prev,
       pages: prev.pages.map((p) =>
         p.id === pageId
           ? {
@@ -368,7 +457,6 @@ export const useWorkspace = () => {
       updatedAt: new Date()
     }));
 
-    // Trigger webhook for block deletion
     if (workspace.id && block) {
       console.log('[useWorkspace] Triggering webhook for block.deleted', { pageId: pageId, blockId: blockId, workspaceId: workspace.id });
       triggerWebhooks(workspace.id, 'block.deleted', {
@@ -395,8 +483,6 @@ export const useWorkspace = () => {
     }));
   };
 
-
-  // Filter out archived pages for main view
   const activePages = workspace.pages.filter((p) => !p.isArchived);
   const archivedPages = workspace.pages.filter((p) => p.isArchived);
 
@@ -418,5 +504,15 @@ export const useWorkspace = () => {
     addBlock,
     updateBlock,
     deleteBlock,
+    toggleFavorite,
+    updateLastOpened,
+    getRecentPages,
+    getFavoritePages,
+    toggleSaveFailureMode,
+    getSaveFailureMode,
+    isLoading,
+    saveStatus,
+    hasUnsavedChanges,
+    forceSave,
   };
 };

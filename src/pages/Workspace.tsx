@@ -1,5 +1,5 @@
 // src/pages/Workspace.tsx
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { Sidebar } from '../components/Sidebar';
 import { PageEditor } from '../components/PageEditor';
@@ -7,22 +7,18 @@ import { AdvancedSearch } from '../components/search/AdvancedSearch';
 import { AnalyticsDashboard } from '../components/analytics/Dashboard';
 import { WebhookManager } from '../components/integrations/WebhookManager';
 import { useWorkspace } from '../hooks/useWorkspace';
-import { Menu } from 'lucide-react';
+import { Menu, Loader2, Save, AlertCircle, Check } from 'lucide-react';
 import { Toaster } from '../components/ui/toaster';
 import { PageHeader } from '../components/PageHeader';
 import { subscribeToAuth } from '../lib/firebase/auth';
 
-// Mobile components
 import { MobileBottomNav } from '../components/mobile';
 import { useIsMobile } from '../hooks/useMobileDetect';
+import { useToast } from '../hooks/use-toast';
 
-// The Workspace component is the core application layout.
-// It includes the Sidebar for navigation and the Main Content area which switches
-// between the Page Editor, Search, Analytics, etc., based on the current URL.
 export const Workspace: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
-  // Determine which view to show based on the current route
   const isSearchView = location.pathname === '/app/search';
   const isAnalyticsView = location.pathname === '/app/analytics';
   const isWebhooksView = location.pathname === '/app/webhooks';
@@ -45,48 +41,112 @@ export const Workspace: React.FC = () => {
     updateBlock,
     deleteBlock,
     updatePageProperties,
+    toggleFavorite,
+    updateLastOpened,
+    getRecentPages,
+    getFavoritePages,
+    isLoading,
+    saveStatus,
+    hasUnsavedChanges,
+    forceSave,
   } = useWorkspace();
 
+  const { toast } = useToast();
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const isMobile = useIsMobile();
 
-  // Check if user is logged in (Firebase auth).
-  // If not, redirect to the login page.
+  const recentPages = useMemo(() => getRecentPages(), [getRecentPages]);
+  const favoritePages = useMemo(() => getFavoritePages(), [getFavoritePages]);
+
+  const isLocalDev = import.meta.env.DEV || 
+  import.meta.env.VITE_FIREBASE_PROJECT_ID === 'local-dev-project';
+
   useEffect(() => {
+    if (isLocalDev) {
+      return;
+    }
     const unsubscribe = subscribeToAuth((user) => {
       if (!user) {
         navigate('/login');
       }
     });
     return () => unsubscribe();
-  }, [navigate]);
+  }, [navigate, isLocalDev]);
 
-  // Handle keyboard shortcuts
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key === 'b') {
         e.preventDefault();
         setSidebarOpen((prev) => !prev);
       }
-      if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
+      if ((e.metaKey || e.ctrlKey) && e.key === 's') {
         e.preventDefault();
+        forceSave();
+        toast({
+          title: 'Saved',
+          description: 'All changes have been saved.',
+          duration: 2000,
+        });
       }
     };
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, []);
+  }, [forceSave, toast]);
 
-  // Close sidebar on mobile when page is selected
   useEffect(() => {
-    if (window.innerWidth < 1024 && currentPageId) {
+    if (isMobile && currentPageId) {
       setSidebarOpen(false);
     }
-  }, [currentPageId]);
+  }, [currentPageId, isMobile]);
+
+  useEffect(() => {
+    if (currentPageId) {
+      updateLastOpened(currentPageId);
+    }
+  }, [currentPageId, updateLastOpened]);
+
+  useEffect(() => {
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (hasUnsavedChanges) {
+        e.preventDefault();
+        e.returnValue = 'You have unsaved changes. Are you sure you want to leave?';
+        return e.returnValue;
+      }
+    };
+
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [hasUnsavedChanges]);
+
+  const handleSelectPage = (pageId: string | null) => {
+    if (pageId) {
+      setCurrentPageId(pageId);
+      if (isMobile) {
+        setSidebarOpen(false);
+      }
+      if (isAnalyticsView || isSearchView || isWebhooksView) {
+        navigate('/app');
+      }
+    } else {
+      setCurrentPageId(null);
+      navigate('/app');
+    }
+  };
+
+  if (isLoading) {
+    return (
+      <div className="flex h-screen bg-white dark:bg-[#1e1e1e] items-center justify-center">
+        <div className="flex flex-col items-center gap-4">
+          <Loader2 className="w-8 h-8 animate-spin text-blue-600" />
+          <p className="text-gray-500 dark:text-gray-400 text-sm">Loading workspace...</p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="flex h-screen bg-white dark:bg-[#1e1e1e] overflow-hidden">
-      {/* Mobile Menu Button: visible only on small screens */}
       <button
         onClick={() => setSidebarOpen(true)}
         className="fixed top-4 left-4 z-30 lg:hidden p-2 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-md shadow-sm hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
@@ -94,22 +154,40 @@ export const Workspace: React.FC = () => {
         <Menu size={20} className="text-gray-700 dark:text-gray-300" />
       </button>
 
+      <div className="fixed top-4 right-4 z-30 flex items-center gap-2">
+        {saveStatus === 'saving' && (
+          <div className="flex items-center gap-2 px-3 py-1.5 bg-gray-100 dark:bg-gray-800 rounded-full text-sm text-gray-600 dark:text-gray-300">
+            <Loader2 size={14} className="animate-spin" />
+            <span>Saving...</span>
+          </div>
+        )}
+        {saveStatus === 'saved' && (
+          <div className="flex items-center gap-2 px-3 py-1.5 bg-green-50 dark:bg-green-900/30 rounded-full text-sm text-green-600 dark:text-green-400">
+            <Check size={14} />
+            <span>Saved</span>
+          </div>
+        )}
+        {saveStatus === 'error' && (
+          <div className="flex items-center gap-2 px-3 py-1.5 bg-red-50 dark:bg-red-900/30 rounded-full text-sm text-red-600 dark:text-red-400 cursor-pointer hover:bg-red-100 dark:hover:bg-red-900/50" onClick={forceSave}>
+            <AlertCircle size={14} />
+            <span>Save failed - Click to retry</span>
+          </div>
+        )}
+        {hasUnsavedChanges && saveStatus === 'idle' && (
+          <div className="flex items-center gap-2 px-3 py-1.5 bg-yellow-50 dark:bg-yellow-900/20 rounded-full text-sm text-yellow-700 dark:text-yellow-400">
+            <Save size={14} />
+            <span>Unsaved changes</span>
+          </div>
+        )}
+      </div>
+
       <Sidebar
         pages={workspace.pages}
         archivedPages={archivedPages}
+        recentPages={recentPages}
+        favoritePages={favoritePages}
         currentPageId={currentPageId}
-        onSelectPage={(pageId) => {
-          if (pageId) {
-            setCurrentPageId(pageId);
-            if (isAnalyticsView || isSearchView || isWebhooksView) {
-              navigate('/app');
-            }
-          } else {
-            // Clear selection and navigate to home
-            setCurrentPageId(null);
-            navigate('/app');
-          }
-        }}
+        onSelectPage={handleSelectPage}
         onAddPage={(template) => {
           if (template) {
             addPageFromTemplate(template);
@@ -129,11 +207,11 @@ export const Workspace: React.FC = () => {
           }
         }}
         onUpdatePage={(pageId, icon) => updatePageIcon(pageId, icon)}
+        onToggleFavorite={toggleFavorite}
         sidebarOpen={sidebarOpen}
         setSidebarOpen={setSidebarOpen}
       />
 
-      {/* Main Content Area: Switches content based on state/route */}
       {isSearchView ? (
         <div className="flex-1 overflow-y-auto bg-gray-50 dark:bg-[#1e1e1e] p-8">
           <AdvancedSearch />
@@ -143,12 +221,10 @@ export const Workspace: React.FC = () => {
           <WebhookManager />
         </div>
       ) : isAnalyticsView ? (
-        // Render Analytics Dashboard taking full available width/height
         <div className="flex-1 h-full overflow-hidden relative">
           <AnalyticsDashboard />
         </div>
       ) : (
-        // Standard Page Editor View
         <div className="flex-1 h-full overflow-hidden">
           {currentPage && (
             <div className="h-full">
@@ -171,6 +247,9 @@ export const Workspace: React.FC = () => {
                 onUpdatePage={(pageId, updates) => {
                   updatePageProperties(pageId, updates.properties);
                 }}
+                saveStatus={saveStatus}
+                hasUnsavedChanges={hasUnsavedChanges}
+                onForceSave={forceSave}
               />
             </div>
           )}
@@ -197,7 +276,6 @@ export const Workspace: React.FC = () => {
 
       <Toaster />
 
-      {/* Mobile bottom navigation - only shown on mobile devices */}
       {isMobile && (
         <MobileBottomNav
           onNewPage={() => addPage()}

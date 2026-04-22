@@ -2,8 +2,8 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { Page, BlockType, Block } from '../types/workspace';
 import { Block as BlockComponent } from './Block';
-import { Plus, History, LayoutGrid, Table as TableIcon, Calendar as CalendarIcon, List } from 'lucide-react';
-import { motion } from 'framer-motion';
+import { Plus, History, LayoutGrid, Table as TableIcon, Calendar as CalendarIcon, List, Loader2, Save, AlertCircle, Check, Star, Menu } from 'lucide-react';
+import { motion, AnimatePresence } from 'framer-motion';
 import { DndContext, closestCenter, KeyboardSensor, PointerSensor, useSensor, useSensors, DragEndEvent } from '@dnd-kit/core';
 import { arrayMove, SortableContext, sortableKeyboardCoordinates, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { PageProperties } from './PageProperties';
@@ -22,13 +22,11 @@ import { CalendarView } from './views/CalendarView';
 import { ViewType, ViewDefinition } from '../types/view';
 import { getPagesByParent, updatePage, createPage } from '../lib/firebase/database';
 
-// Database Property Imports
 import { RelationProperty } from './database/RelationProperty';
 import { RollupProperty } from './database/RollupProperty';
 import { FormulaProperty } from './database/FormulaProperty';
 import { DatabaseProperty, RelationProperty as RelationType, RollupProperty as RollupType, FormulaProperty as FormulaType } from '../types/database';
 
-// ▶ Presence imports
 import { PresenceIndicator } from './collaboration/PresenceIndicator';
 import { setPresencePhoto } from '../lib/firebase/presence';
 import { subscribeToAuth } from '../lib/firebase/auth';
@@ -42,12 +40,12 @@ interface PageEditorProps {
   onUpdatePageTitle: (title: string) => void;
   onUpdatePageCover: (url: string | null) => void;
   onUpdatePage?: (pageId: string, updates: Partial<Page>) => void;
+  saveStatus?: 'idle' | 'saving' | 'saved' | 'error';
+  hasUnsavedChanges?: boolean;
+  onForceSave?: () => void;
+  onToggleFavorite?: () => void;
+  onOpenSidebar?: () => void;
 }
-
-// ---------------------------------------------------------------------------
-// Inner component — lives inside <CollaborationProvider> so it can call
-// useCollaboration() and access the Yjs provider / awareness.
-// ---------------------------------------------------------------------------
 
 const PageEditorInner: React.FC<PageEditorProps> = ({
   page,
@@ -58,6 +56,11 @@ const PageEditorInner: React.FC<PageEditorProps> = ({
   onUpdatePageTitle,
   onUpdatePageCover,
   onUpdatePage,
+  saveStatus = 'idle',
+  hasUnsavedChanges = false,
+  onForceSave,
+  onToggleFavorite,
+  onOpenSidebar,
 }) => {
   const [showHistory, setShowHistory] = useState(false);
   const titleInputRef = useRef<HTMLInputElement>(null);
@@ -66,10 +69,6 @@ const PageEditorInner: React.FC<PageEditorProps> = ({
   const [databasePages, setDatabasePages] = useState<Page[]>([]);
   const [isLoadingViews, setIsLoadingViews] = useState(false);
 
-  // ▶ Presence: once auth resolves, push the user's photoURL into awareness
-  //   so PresenceIndicator can render actual avatar photos.
-  //   CollaborationProvider already set name + color via cursor-sync;
-  //   this just adds the missing photoURL field.
   const { provider } = useCollaboration();
 
   useEffect(() => {
@@ -81,7 +80,6 @@ const PageEditorInner: React.FC<PageEditorProps> = ({
     return () => unsubscribe();
   }, [provider]);
 
-  // Drag and Drop sensors
   const sensors = useSensors(
     useSensor(PointerSensor),
     useSensor(KeyboardSensor, {
@@ -89,7 +87,6 @@ const PageEditorInner: React.FC<PageEditorProps> = ({
     })
   );
 
-  // Initialize view from page settings
   useEffect(() => {
     if (page?.lastActiveViewId && page.views) {
       const savedView = page.views.find(v => v.id === page.lastActiveViewId);
@@ -97,7 +94,6 @@ const PageEditorInner: React.FC<PageEditorProps> = ({
     }
   }, [page?.id]);
 
-  // Fetch child pages when in a database view
   useEffect(() => {
     if (currentView && page) {
       setIsLoadingViews(true);
@@ -160,29 +156,14 @@ const PageEditorInner: React.FC<PageEditorProps> = ({
 
   const handleAddBlock = (type: BlockType) => {
     onAddBlock(type);
-    toast({
-      title: "Block created",
-      description: "A new block has been added to the page.",
-      duration: 3000,
-    });
   };
 
   const handleDeleteBlock = (blockId: string) => {
     onDeleteBlock(blockId);
-    toast({
-      title: "Block deleted",
-      description: "The block has been removed.",
-      duration: 3000,
-    });
   };
 
   const handleUpdateBlock = (blockId: string, updates: Partial<Block>) => {
     onUpdateBlock(blockId, updates);
-    toast({
-      title: "Block updated",
-      description: "Your changes have been saved.",
-      duration: 3000,
-    });
   };
 
   const handleDragEnd = (event: DragEndEvent) => {
@@ -207,6 +188,20 @@ const PageEditorInner: React.FC<PageEditorProps> = ({
     }
   };
 
+  const formatDate = (date: Date) => {
+    const now = new Date();
+    const diffMs = now.getTime() - new Date(date).getTime();
+    const diffMins = Math.floor(diffMs / 60000);
+    const diffHours = Math.floor(diffMs / 3600000);
+    const diffDays = Math.floor(diffMs / 86400000);
+
+    if (diffMins < 1) return 'Just now';
+    if (diffMins < 60) return `${diffMins}m ago`;
+    if (diffHours < 24) return `${diffHours}h ago`;
+    if (diffDays < 7) return `${diffDays}d ago`;
+    return new Date(date).toLocaleDateString();
+  };
+
   if (!page) {
     return (
       <div className="flex-1 flex items-center justify-center bg-white dark:bg-[#1e1e1e]">
@@ -217,9 +212,18 @@ const PageEditorInner: React.FC<PageEditorProps> = ({
           <h2 className="text-2xl font-semibold text-gray-900 dark:text-gray-100 mb-2">
             Welcome to WorkLin
           </h2>
-          <p className="text-gray-500 dark:text-gray-400">
+          <p className="text-gray-500 dark:text-gray-400 mb-6">
             Select a page from the sidebar or create a new one to get started
           </p>
+          <div className="lg:hidden">
+            <button
+              onClick={onOpenSidebar}
+              className="inline-flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-md transition-colors text-sm font-medium"
+            >
+              <Menu size={18} />
+              Open Sidebar
+            </button>
+          </div>
         </div>
       </div>
     );
@@ -229,6 +233,41 @@ const PageEditorInner: React.FC<PageEditorProps> = ({
 
   return (
     <div className="flex-1 flex flex-col relative overflow-hidden bg-white dark:bg-[#1e1e1e]">
+      {/* Mobile Header */}
+      <div className="lg:hidden flex items-center justify-between px-4 py-3 border-b border-gray-200 dark:border-gray-800 bg-white dark:bg-[#1e1e1e]">
+        <button
+          onClick={onOpenSidebar}
+          className="p-2 hover:bg-gray-100 dark:hover:bg-gray-800 rounded-md transition-colors"
+        >
+          <Menu size={20} className="text-gray-700 dark:text-gray-300" />
+        </button>
+        <div className="flex items-center gap-2">
+          {onToggleFavorite && (
+            <button
+              onClick={onToggleFavorite}
+              className={`p-2 rounded-md transition-colors ${page.isFavorite ? 'text-yellow-500' : 'text-gray-400 hover:text-gray-600 dark:hover:text-gray-300'
+                }`}
+            >
+              <Star size={18} fill={page.isFavorite ? 'currentColor' : 'none'} />
+            </button>
+          )}
+          <SaveStatusIndicator
+            saveStatus={saveStatus}
+            hasUnsavedChanges={hasUnsavedChanges}
+            onForceSave={onForceSave}
+          />
+        </div>
+      </div>
+
+      {/* Desktop Save Status */}
+      <div className="hidden lg:flex absolute top-4 right-4 z-20">
+        <SaveStatusIndicator
+          saveStatus={saveStatus}
+          hasUnsavedChanges={hasUnsavedChanges}
+          onForceSave={onForceSave}
+        />
+      </div>
+
       {/* Page Scrollable Area */}
       <div className="flex-1 overflow-y-auto relative z-10 scrollbar-thin">
 
@@ -246,7 +285,6 @@ const PageEditorInner: React.FC<PageEditorProps> = ({
             <div className="h-20 sm:h-24 w-full" />
           )}
 
-          {/* Cover Controls - Top Right */}
           <div className={`absolute top-4 right-4 z-20 ${page.cover ? 'opacity-0 group-hover:opacity-100 transition-opacity' : ''}`}>
             <PageCover
               url={page.cover}
@@ -280,6 +318,16 @@ const PageEditorInner: React.FC<PageEditorProps> = ({
                 className="w-full font-bold bg-transparent focus:outline-none placeholder:text-gray-400 dark:placeholder:text-gray-600 text-gray-900 dark:text-gray-100 text-2xl sm:text-3xl md:text-4xl"
                 placeholder="Untitled"
               />
+
+              <div className="flex items-center gap-3 mt-2 text-xs text-gray-400 dark:text-gray-500">
+                <span>Last edited: {formatDate(page.updatedAt)}</span>
+                {page.lastOpenedAt && (
+                  <span>Last opened: {formatDate(page.lastOpenedAt)}</span>
+                )}
+                {hasUnsavedChanges && saveStatus === 'idle' && (
+                  <span className="text-yellow-600 dark:text-yellow-400">• Unsaved changes</span>
+                )}
+              </div>
 
               {/* View Switcher */}
               <div className="flex items-center gap-0.5 sm:gap-1 mt-3 sm:mt-4 border-b border-gray-200/50 dark:border-gray-800/50 overflow-x-auto">
@@ -327,9 +375,22 @@ const PageEditorInner: React.FC<PageEditorProps> = ({
             </div>
 
             {/* Header actions: Presence avatars → History → Export */}
-            <div className="flex items-center gap-1 sm:gap-2 flex-shrink-0">
-              {/* ▶ Presence indicator — zero props, reads from Yjs context */}
+            <div className="hidden lg:flex items-center gap-1 sm:gap-2 flex-shrink-0">
               <PresenceIndicator />
+
+              {onToggleFavorite && (
+                <button
+                  onClick={onToggleFavorite}
+                  className={`flex items-center gap-1 sm:gap-2 px-2 sm:px-3 py-1.5 sm:py-2 hover:bg-gray-100 dark:hover:bg-gray-800/50 rounded transition-colors text-xs sm:text-sm ${page.isFavorite
+                    ? 'text-yellow-500'
+                    : 'text-gray-700 dark:text-gray-300'
+                    }`}
+                  title={page.isFavorite ? 'Remove from favorites' : 'Add to favorites'}
+                >
+                  <Star size={16} className="sm:w-4 sm:h-4" fill={page.isFavorite ? 'currentColor' : 'none'} />
+                  <span className="hidden sm:inline">Favorite</span>
+                </button>
+              )}
 
               <button
                 onClick={() => setShowHistory(true)}
@@ -404,7 +465,10 @@ const PageEditorInner: React.FC<PageEditorProps> = ({
             {currentView ? (
               <div className="min-h-[400px] sm:min-h-[500px]">
                 {isLoadingViews ? (
-                  <div className="text-center py-10 text-gray-500">Loading views...</div>
+                  <div className="text-center py-10">
+                    <Loader2 className="w-8 h-8 animate-spin mx-auto mb-3 text-gray-400" />
+                    <p className="text-gray-500">Loading views...</p>
+                  </div>
                 ) : (
                   <>
                     {currentView.type === 'table' && <TableView pages={databasePages} view={currentView} onOpenPage={(id) => window.location.href = `/page/${id}`} />}
@@ -495,10 +559,64 @@ const PageEditorInner: React.FC<PageEditorProps> = ({
   );
 };
 
-// ---------------------------------------------------------------------------
-// Public export — wraps the inner component in CollaborationProvider exactly
-// as the original did.  Public API is unchanged.
-// ---------------------------------------------------------------------------
+interface SaveStatusIndicatorProps {
+  saveStatus: 'idle' | 'saving' | 'saved' | 'error';
+  hasUnsavedChanges: boolean;
+  onForceSave?: () => void;
+}
+
+const SaveStatusIndicator: React.FC<SaveStatusIndicatorProps> = ({
+  saveStatus,
+  hasUnsavedChanges,
+  onForceSave,
+}) => {
+  const [showIndicator, setShowIndicator] = useState(true);
+
+  useEffect(() => {
+    if (saveStatus === 'saved') {
+      const timer = setTimeout(() => setShowIndicator(false), 2000);
+      return () => clearTimeout(timer);
+    }
+    setShowIndicator(true);
+  }, [saveStatus]);
+
+  if (!showIndicator && saveStatus === 'saved') return null;
+
+  return (
+    <AnimatePresence>
+      {(saveStatus !== 'idle' || hasUnsavedChanges) && (
+        <motion.div
+          initial={{ opacity: 0, scale: 0.9 }}
+          animate={{ opacity: 1, scale: 1 }}
+          exit={{ opacity: 0, scale: 0.9 }}
+          className={`flex items-center gap-2 px-3 py-1.5 rounded-full text-sm transition-colors ${saveStatus === 'saving'
+              ? 'bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300'
+              : saveStatus === 'saved'
+                ? 'bg-green-50 dark:bg-green-900/30 text-green-600 dark:text-green-400'
+                : saveStatus === 'error'
+                  ? 'bg-red-50 dark:bg-red-900/30 text-red-600 dark:text-red-400 cursor-pointer hover:bg-red-100 dark:hover:bg-red-900/50'
+                  : hasUnsavedChanges
+                    ? 'bg-yellow-50 dark:bg-yellow-900/20 text-yellow-700 dark:text-yellow-400 cursor-pointer hover:bg-yellow-100 dark:hover:bg-yellow-900/40'
+                    : ''
+            }`}
+          onClick={saveStatus === 'error' || hasUnsavedChanges ? onForceSave : undefined}
+        >
+          {saveStatus === 'saving' && <Loader2 size={14} className="animate-spin" />}
+          {saveStatus === 'saved' && <Check size={14} />}
+          {saveStatus === 'error' && <AlertCircle size={14} />}
+          {hasUnsavedChanges && saveStatus === 'idle' && <Save size={14} />}
+
+          <span>
+            {saveStatus === 'saving' && 'Saving...'}
+            {saveStatus === 'saved' && 'Saved'}
+            {saveStatus === 'error' && 'Save failed - Click to retry'}
+            {hasUnsavedChanges && saveStatus === 'idle' && 'Unsaved'}
+          </span>
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+};
 
 export const PageEditor: React.FC<PageEditorProps> = (props) => {
   const pageId = props.page?.id ?? '__no-page__';

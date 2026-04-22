@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import {
   Plus,
   Search,
@@ -10,11 +10,14 @@ import {
   Trash2,
   Moon,
   Sun,
-  BarChart2, // Added for Analytics icon
-  RotateCcw, // Restore icon
-  Trash, // Permanent delete icon
-  Layers, // Templates icon
-  LogOut // Logout icon
+  BarChart2,
+  RotateCcw,
+  Trash,
+  Layers,
+  LogOut,
+  Clock,
+  ChevronDown,
+  ChevronRight,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { Page } from '../types/workspace';
@@ -34,6 +37,8 @@ import { EmptyState } from './ui/empty-state';
 interface SidebarProps {
   pages: Page[];
   archivedPages?: Page[];
+  recentPages?: Page[];
+  favoritePages?: Page[];
   currentPageId: string | null;
   onSelectPage: (pageId: string | null) => void;
   onAddPage: (template?: Template) => void;
@@ -41,6 +46,7 @@ interface SidebarProps {
   onRestorePage?: (pageId: string) => void;
   onPermanentlyDeletePage?: (pageId: string) => void;
   onUpdatePage?: (pageId: string, newIcon: string) => void;
+  onToggleFavorite?: (pageId: string) => void;
   sidebarOpen: boolean;
   setSidebarOpen: (open: boolean) => void;
 }
@@ -65,9 +71,157 @@ const HighlightedText = ({ text, highlight }: { text: string; highlight: string 
   );
 };
 
+interface PageItemProps {
+  page: Page;
+  isSelected: boolean;
+  searchQuery: string;
+  onSelect: () => void;
+  onDelete?: () => void;
+  onToggleFavorite?: () => void;
+  onUpdateIcon?: (pageId: string, icon: string) => void;
+  showFavorite?: boolean;
+}
+
+const PageItem: React.FC<PageItemProps> = ({
+  page,
+  isSelected,
+  searchQuery,
+  onSelect,
+  onDelete,
+  onToggleFavorite,
+  onUpdateIcon,
+  showFavorite = true,
+}) => {
+  return (
+    <motion.div
+      key={page.id}
+      whileHover={{ x: 2 }}
+      className={`group flex items-center gap-3 px-3 py-2.5 rounded-xl cursor-pointer transition-all ${isSelected
+        ? 'bg-gradient-to-r from-blue-50 to-indigo-50 dark:from-blue-900/30 dark:to-indigo-900/30 text-blue-700 dark:text-blue-300 shadow-sm'
+        : 'text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-slate-800'
+        }`}
+      onClick={onSelect}
+    >
+      <div onClick={(e) => e.stopPropagation()}>
+        <IconPicker onChange={(icon) => onUpdateIcon?.(page.id, icon)}>
+          <span className="text-base flex-shrink-0 hover:bg-gray-200 dark:hover:bg-gray-700 rounded p-0.5 transition-colors cursor-pointer">
+            {page.icon}
+          </span>
+        </IconPicker>
+      </div>
+
+      <span className="flex-1 text-sm font-medium truncate">
+        <HighlightedText text={page.title} highlight={searchQuery} />
+      </span>
+
+      <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
+        {showFavorite && onToggleFavorite && (
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleFavorite();
+            }}
+            className={`p-1 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-all ${page.isFavorite ? 'text-yellow-500' : 'text-gray-400 hover:text-yellow-500'
+              }`}
+            title={page.isFavorite ? 'Remove from favorites' : 'Add to favorites'}
+          >
+            <Star size={14} fill={page.isFavorite ? 'currentColor' : 'none'} />
+          </button>
+        )}
+        {onDelete && (
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              onDelete();
+            }}
+            className="p-1 hover:bg-red-100 dark:hover:bg-red-900/30 rounded transition-all text-gray-400 hover:text-red-600 dark:hover:text-red-400"
+          >
+            <Trash2 size={14} />
+          </button>
+        )}
+      </div>
+    </motion.div>
+  );
+};
+
+interface SectionProps {
+  title: string;
+  icon: React.ReactNode;
+  pages: Page[];
+  currentPageId: string | null;
+  searchQuery: string;
+  onSelectPage: (pageId: string) => void;
+  onDeletePage?: (pageId: string) => void;
+  onToggleFavorite?: (pageId: string) => void;
+  onUpdatePage?: (pageId: string, icon: string) => void;
+  showFavorite?: boolean;
+  collapsible?: boolean;
+  defaultCollapsed?: boolean;
+}
+
+const PageSection: React.FC<SectionProps> = ({
+  title,
+  icon,
+  pages,
+  currentPageId,
+  searchQuery,
+  onSelectPage,
+  onDeletePage,
+  onToggleFavorite,
+  onUpdatePage,
+  showFavorite = true,
+  collapsible = false,
+  defaultCollapsed = false,
+}) => {
+  const [collapsed, setCollapsed] = useState(defaultCollapsed);
+
+  if (pages.length === 0 && searchQuery) {
+    return null;
+  }
+
+  return (
+    <div className="mb-3">
+      <button
+        onClick={() => collapsible && setCollapsed(!collapsed)}
+        className={`w-full flex items-center gap-2 px-2 py-2 text-xs font-bold text-gray-500 dark:text-gray-400 uppercase tracking-wider ${collapsible ? 'cursor-pointer hover:bg-gray-50 dark:hover:bg-slate-800 rounded-lg' : ''
+          }`}
+      >
+        {collapsible && (
+          collapsed ? <ChevronRight size={14} /> : <ChevronDown size={14} />
+        )}
+        {!collapsible && icon}
+        {collapsible && icon}
+        <span>{title}</span>
+        <span className="ml-auto text-xs bg-gray-100 dark:bg-gray-800 px-1.5 py-0.5 rounded-full">
+          {pages.length}
+        </span>
+      </button>
+      {(!collapsible || !collapsed) && pages.length > 0 && (
+        <div className="space-y-1">
+          {pages.map((page) => (
+            <PageItem
+              key={page.id}
+              page={page}
+              isSelected={currentPageId === page.id}
+              searchQuery={searchQuery}
+              onSelect={() => onSelectPage(page.id)}
+              onDelete={onDeletePage ? () => onDeletePage(page.id) : undefined}
+              onToggleFavorite={onToggleFavorite ? () => onToggleFavorite(page.id) : undefined}
+              onUpdateIcon={onUpdatePage}
+              showFavorite={showFavorite}
+            />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+};
+
 export const Sidebar: React.FC<SidebarProps> = ({
   pages,
   archivedPages = [],
+  recentPages = [],
+  favoritePages = [],
   currentPageId,
   onSelectPage,
   onAddPage,
@@ -75,15 +229,32 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onRestorePage,
   onPermanentlyDeletePage,
   onUpdatePage,
+  onToggleFavorite,
   sidebarOpen,
   setSidebarOpen,
 }) => {
   const { toast } = useToast();
   const { isDark, toggleDarkMode } = useDarkMode();
-  const { searchQuery, setSearchQuery, filteredPages, inputRef } = usePageSearch(pages);
+  const { searchQuery, setSearchQuery, filteredPages, sortOrder, setSortOrder, inputRef } = usePageSearch(pages);
   const navigate = useNavigate();
   const [showTemplates, setShowTemplates] = useState(false);
   const [showTrash, setShowTrash] = useState(false);
+
+  const filteredRecentPages = useMemo(() => {
+    if (!searchQuery.trim()) return recentPages.slice(0, 10);
+    return recentPages.filter((page) =>
+      page.title.toLowerCase().includes(searchQuery.toLowerCase())
+    );
+  }, [recentPages, searchQuery]);
+
+  const filteredFavoritePages = useMemo(() => {
+    if (!searchQuery.trim()) return favoritePages;
+    return favoritePages.filter((page) =>
+      page.title.toLowerCase().includes(searchQuery.toLowerCase())
+    );
+  }, [favoritePages, searchQuery]);
+
+  const showSearchResults = searchQuery.trim().length > 0;
 
   const handleCreatePage = (template?: Template) => {
     onAddPage(template);
@@ -124,6 +295,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
         description: "The page has been permanently deleted.",
         duration: 3000,
         variant: "destructive",
+      });
+    }
+  };
+
+  const handleToggleFavorite = (pageId: string) => {
+    if (onToggleFavorite) {
+      const page = pages.find(p => p.id === pageId);
+      const wasFavorite = page?.isFavorite;
+      onToggleFavorite(pageId);
+      toast({
+        title: wasFavorite ? "Removed from favorites" : "Added to favorites",
+        description: wasFavorite ? "The page has been removed from your favorites." : "The page has been added to your favorites.",
+        duration: 2000,
       });
     }
   };
@@ -209,15 +393,24 @@ export const Sidebar: React.FC<SidebarProps> = ({
               className="w-full pl-10 pr-4 py-2 text-sm bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 dark:text-gray-100 placeholder:text-gray-400"
             />
           </div>
+          {!showSearchResults && (
+            <div className="flex items-center justify-end mt-2 gap-2">
+              <span className="text-xs text-gray-400">Sort by:</span>
+              <button
+                onClick={() => setSortOrder(sortOrder === 'recent' ? 'title' : 'recent')}
+                className="text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline"
+              >
+                {sortOrder === 'recent' ? 'Recently edited' : 'Alphabetical'}
+              </button>
+            </div>
+          )}
         </div>
 
-        {/* Navigation */}
         <div className="px-3 pb-3 border-b border-gray-200/50 dark:border-slate-800/50">
           <div className="space-y-1">
             <button
               onClick={() => {
                 navigate('/app');
-                // Clear current page selection when going home
                 onSelectPage(null);
               }}
               className="w-full flex items-center gap-3 px-3 py-2.5 text-sm font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-slate-800 rounded-xl transition-all hover:scale-[1.02]"
@@ -226,12 +419,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 <Home size={16} className="text-gray-600 dark:text-gray-400" />
               </div>
               <span>Home</span>
-            </button>
-            <button className="w-full flex items-center gap-3 px-3 py-2.5 text-sm font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-slate-800 rounded-xl transition-all hover:scale-[1.02]">
-              <div className="w-8 h-8 rounded-lg bg-gray-100 dark:bg-slate-800 flex items-center justify-center">
-                <Star size={16} className="text-gray-600 dark:text-gray-400" />
-              </div>
-              <span>Favorites</span>
             </button>
             <button
               onClick={() => navigate('/app/search')}
@@ -277,140 +464,184 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </div>
         </div>
 
-        <div className="flex-1 overflow-y-auto px-3">
-          <div className="py-3">
-            {showTrash ? (
-              <>
-                <div className="px-2 py-2 text-xs font-bold text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-2">
-                  Trash ({archivedPages.length})
+        <div className="flex-1 overflow-y-auto px-3 py-3">
+          {showTrash ? (
+            <>
+              <div className="px-2 py-2 text-xs font-bold text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-2">
+                Trash ({archivedPages.length})
+              </div>
+              {archivedPages.length === 0 ? (
+                <div className="text-center py-12 px-2">
+                  <EmptyState
+                    variant="compact"
+                    title="Trash is empty"
+                    description="Deleted pages will appear here."
+                    icon={<Trash2 size={20} />}
+                  />
                 </div>
-                {archivedPages.length === 0 ? (
-                  <div className="text-center py-12 px-2">
-                    <div className="w-16 h-16 mx-auto rounded-2xl bg-gray-100 dark:bg-slate-800 flex items-center justify-center mb-4">
-                      <Trash2 size={32} className="text-gray-400 dark:text-gray-600" />
-                    </div>
-                    <p className="text-sm font-medium text-gray-500 dark:text-gray-400 mb-2">Trash is empty</p>
-                    <p className="text-xs text-gray-400 dark:text-gray-500">Deleted pages will appear here</p>
-                  </div>
-                ) : (
-                  <div className="space-y-1">
-                    {archivedPages.map((page) => (
-                      <motion.div
-                        key={page.id}
-                        whileHover={{ x: 2 }}
-                        className="group flex items-center gap-3 px-3 py-2.5 rounded-xl cursor-pointer transition-all text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-slate-800"
-                        onClick={() => onSelectPage(page.id)}
-                      >
-                        <span className="text-base flex-shrink-0 opacity-50">
-                          {page.icon}
-                        </span>
-                        <span className="flex-1 text-sm font-medium truncate line-through opacity-60">
-                          {page.title}
-                        </span>
-                        <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                          {onRestorePage && (
-                            <button
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handleRestorePage(page.id);
-                              }}
-                              className="p-1 hover:bg-green-100 dark:hover:bg-green-900/30 rounded transition-all text-gray-400 hover:text-green-600 dark:hover:text-green-400"
-                              title="Restore"
-                            >
-                              <RotateCcw size={14} />
-                            </button>
-                          )}
-                          {onPermanentlyDeletePage && (
-                            <button
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handlePermanentlyDeletePage(page.id);
-                              }}
-                              className="p-1 hover:bg-red-100 dark:hover:bg-red-900/30 rounded transition-all text-gray-400 hover:text-red-600 dark:hover:text-red-400"
-                              title="Permanently delete"
-                            >
-                              <Trash size={14} />
-                            </button>
-                          )}
-                        </div>
-                      </motion.div>
-                    ))}
-                  </div>
-                )}
-              </>
-            ) : (
-              <>
-                <div className="px-2 py-2 text-xs font-bold text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-2">
-                  {searchQuery ? 'Search Results' : 'Pages'}
+              ) : (
+                <div className="space-y-1">
+                  {archivedPages.map((page) => (
+                    <motion.div
+                      key={page.id}
+                      whileHover={{ x: 2 }}
+                      className="group flex items-center gap-3 px-3 py-2.5 rounded-xl cursor-pointer transition-all text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-slate-800"
+                      onClick={() => onSelectPage(page.id)}
+                    >
+                      <span className="text-base flex-shrink-0 opacity-50">
+                        {page.icon}
+                      </span>
+                      <span className="flex-1 text-sm font-medium truncate line-through opacity-60">
+                        {page.title}
+                      </span>
+                      <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                        {onRestorePage && (
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleRestorePage(page.id);
+                            }}
+                            className="p-1 hover:bg-green-100 dark:hover:bg-green-900/30 rounded transition-all text-gray-400 hover:text-green-600 dark:hover:text-green-400"
+                            title="Restore"
+                          >
+                            <RotateCcw size={14} />
+                          </button>
+                        )}
+                        {onPermanentlyDeletePage && (
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handlePermanentlyDeletePage(page.id);
+                            }}
+                            className="p-1 hover:bg-red-100 dark:hover:bg-red-900/30 rounded transition-all text-gray-400 hover:text-red-600 dark:hover:text-red-400"
+                            title="Permanently delete"
+                          >
+                            <Trash size={14} />
+                          </button>
+                        )}
+                      </div>
+                    </motion.div>
+                  ))}
                 </div>
-                {filteredPages.length === 0 ? (
-                  <div className="text-center py-12 px-2">
-                    {searchQuery ? (
-                      <EmptyState
-                        variant="compact"
-                        title="No pages found"
-                        description="Try a different search."
-                        actionLabel="Clear search"
-                        onAction={() => {
-                          setSearchQuery('');
-                          inputRef.current?.focus();
-                        }}
-                        icon={<FileText size={20} />}
-                      />
-                    ) : (
-                      <EmptyState
-                        variant="compact"
-                        title="No pages yet"
-                        description="Create your first page to get started."
-                        actionLabel="New Page"
-                        onAction={() => handleCreatePage()}
-                        icon={<FileText size={20} />}
-                      />
-                    )}
-                  </div>
-                ) : (
-                  <div className="space-y-1">
-                    {filteredPages.map((page) => (
-                      <motion.div
-                        key={page.id}
-                        whileHover={{ x: 2 }}
-                        className={`group flex items-center gap-3 px-3 py-2.5 rounded-xl cursor-pointer transition-all ${currentPageId === page.id
-                          ? 'bg-gradient-to-r from-blue-50 to-indigo-50 dark:from-blue-900/30 dark:to-indigo-900/30 text-blue-700 dark:text-blue-300 shadow-sm'
-                          : 'text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-slate-800'
-                          }`}
-                        onClick={() => onSelectPage(page.id)}
-                      >
-                        <div onClick={(e) => e.stopPropagation()}>
-                          <IconPicker onChange={(icon) => onUpdatePage?.(page.id, icon)}>
-                            <span className="text-base flex-shrink-0 hover:bg-gray-200 dark:hover:bg-gray-700 rounded p-0.5 transition-colors cursor-pointer">
-                              {page.icon}
-                            </span>
-                          </IconPicker>
-                        </div>
+              )}
+            </>
+          ) : showSearchResults ? (
+            <>
+              <PageSection
+                title="Search Results"
+                icon={<FileText size={14} />}
+                pages={filteredPages}
+                currentPageId={currentPageId}
+                searchQuery={searchQuery}
+                onSelectPage={(id) => onSelectPage(id)}
+                onDeletePage={handleDeletePage}
+                onToggleFavorite={handleToggleFavorite}
+                onUpdatePage={onUpdatePage}
+              />
+              {filteredRecentPages.length > 0 && (
+                <PageSection
+                  title="Recent (in results)"
+                  icon={<Clock size={14} />}
+                  pages={filteredRecentPages}
+                  currentPageId={currentPageId}
+                  searchQuery={searchQuery}
+                  onSelectPage={(id) => onSelectPage(id)}
+                  onDeletePage={handleDeletePage}
+                  onToggleFavorite={handleToggleFavorite}
+                  onUpdatePage={onUpdatePage}
+                />
+              )}
+              {filteredFavoritePages.length > 0 && (
+                <PageSection
+                  title="Favorites (in results)"
+                  icon={<Star size={14} />}
+                  pages={filteredFavoritePages}
+                  currentPageId={currentPageId}
+                  searchQuery={searchQuery}
+                  onSelectPage={(id) => onSelectPage(id)}
+                  onDeletePage={handleDeletePage}
+                  onToggleFavorite={handleToggleFavorite}
+                  onUpdatePage={onUpdatePage}
+                />
+              )}
+              {filteredPages.length === 0 && filteredRecentPages.length === 0 && filteredFavoritePages.length === 0 && (
+                <div className="text-center py-12 px-2">
+                  <EmptyState
+                    variant="compact"
+                    title="No pages found"
+                    description="Try a different search."
+                    actionLabel="Clear search"
+                    onAction={() => {
+                      setSearchQuery('');
+                      inputRef.current?.focus();
+                    }}
+                    icon={<FileText size={20} />}
+                  />
+                </div>
+              )}
+            </>
+          ) : (
+            <>
+              {filteredFavoritePages.length > 0 && (
+                <PageSection
+                  title="Favorites"
+                  icon={<Star size={14} />}
+                  pages={filteredFavoritePages}
+                  currentPageId={currentPageId}
+                  searchQuery={searchQuery}
+                  onSelectPage={(id) => onSelectPage(id)}
+                  onDeletePage={handleDeletePage}
+                  onToggleFavorite={handleToggleFavorite}
+                  onUpdatePage={onUpdatePage}
+                  collapsible
+                  defaultCollapsed={false}
+                />
+              )}
 
-                        <span className="flex-1 text-sm font-medium truncate">
-                          <HighlightedText text={page.title} highlight={searchQuery} />
-                        </span>
+              {filteredRecentPages.length > 0 && (
+                <PageSection
+                  title="Recent"
+                  icon={<Clock size={14} />}
+                  pages={filteredRecentPages}
+                  currentPageId={currentPageId}
+                  searchQuery={searchQuery}
+                  onSelectPage={(id) => onSelectPage(id)}
+                  onDeletePage={handleDeletePage}
+                  onToggleFavorite={handleToggleFavorite}
+                  onUpdatePage={onUpdatePage}
+                  collapsible
+                  defaultCollapsed={false}
+                />
+              )}
 
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleDeletePage(page.id);
-                          }}
-                          className="opacity-0 group-hover:opacity-100 p-1 hover:bg-red-100 dark:hover:bg-red-900/30 rounded transition-all text-gray-400 hover:text-red-600 dark:hover:text-red-400"
-                        >
-                          <Trash2 size={14} />
-                        </button>
-                      </motion.div>
-                    ))}
-                  </div>
-                )}
-              </>
-            )}
-          </div>
+              <PageSection
+                title="All Pages"
+                icon={<Layers size={14} />}
+                pages={filteredPages}
+                currentPageId={currentPageId}
+                searchQuery={searchQuery}
+                onSelectPage={(id) => onSelectPage(id)}
+                onDeletePage={handleDeletePage}
+                onToggleFavorite={handleToggleFavorite}
+                onUpdatePage={onUpdatePage}
+              />
+
+              {filteredPages.length === 0 && filteredFavoritePages.length === 0 && filteredRecentPages.length === 0 && (
+                <div className="text-center py-12 px-2">
+                  <EmptyState
+                    variant="compact"
+                    title="No pages yet"
+                    description="Create your first page to get started."
+                    actionLabel="New Page"
+                    onAction={() => handleCreatePage()}
+                    icon={<FileText size={20} />}
+                  />
+                </div>
+              )}
+            </>
+          )}
         </div>
 
-        {/* Footer */}
         <div className="border-t border-gray-200 dark:border-gray-800 p-2 space-y-1">
           <button
             onClick={toggleDarkMode}

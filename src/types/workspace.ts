@@ -42,22 +42,23 @@ export interface Page {
   id: string;
   title: string;
   icon: string;
-  cover?: string; // Cover image URL
+  cover?: string;
   blocks: Block[];
 
-  // Database Properties
-  properties?: Record<string, any>; // Typed as any to avoid circular dependency with DatabaseProperty; Custom properties for database items
+  properties?: Record<string, any>;
   propertyValues?: Record<string, any>;
 
-  workspaceId?: string; // Optional for backward compatibility
-  parentId?: string; // For nested pages
+  workspaceId?: string;
+  parentId?: string;
   isArchived?: boolean;
   isPublic?: boolean;
+  isFavorite?: boolean;
   tags?: string[];
   type?: 'document' | 'canvas' | 'kanban' | string;
 
-  views?: ViewDefinition[]; // Saved views configuration
-  lastActiveViewId?: string; // Last selected view ID
+  views?: ViewDefinition[];
+  lastActiveViewId?: string;
+  lastOpenedAt?: Date;
   createdAt: Date;
   updatedAt: Date;
   createdBy?: string;
