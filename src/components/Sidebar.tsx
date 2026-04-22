@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   Plus,
   Search,
@@ -255,6 +255,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
   }, [favoritePages, searchQuery]);
 
   const showSearchResults = searchQuery.trim().length > 0;
+
+  useEffect(() => {
+    if (!sidebarOpen) {
+      inputRef.current?.blur();
+      if (document.activeElement instanceof HTMLElement) {
+        document.activeElement.blur();
+      }
+    }
+  }, [sidebarOpen, inputRef]);
 
   const handleCreatePage = (template?: Template) => {
     onAddPage(template);

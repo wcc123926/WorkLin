@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { Workspace, Page, Block, BlockType } from '../types/workspace';
 import { Template } from '../types/template';
 import { createVersion } from '../lib/firebase/history';
@@ -89,6 +89,10 @@ export const useWorkspace = () => {
   const scheduleAutoSave = useCallback((workspaceToSave: Workspace) => {
     setHasUnsavedChanges(true);
     
+    if (saveStatus === 'error') {
+      setSaveStatus('idle');
+    }
+    
     if (autosaveTimerRef.current) {
       clearTimeout(autosaveTimerRef.current);
     }
@@ -96,7 +100,7 @@ export const useWorkspace = () => {
     autosaveTimerRef.current = setTimeout(() => {
       performSave(workspaceToSave);
     }, AUTOSAVE_DEBOUNCE_MS);
-  }, [performSave]);
+  }, [performSave, saveStatus]);
 
   useEffect(() => {
     if (!isLoading && workspace.pages.length > 0 && lastSavedWorkspaceRef.current) {
@@ -486,6 +490,23 @@ export const useWorkspace = () => {
   const activePages = workspace.pages.filter((p) => !p.isArchived);
   const archivedPages = workspace.pages.filter((p) => p.isArchived);
 
+  const recentPages = useMemo(() => {
+    try {
+      const recentStr = localStorage.getItem(RECENT_PAGES_KEY);
+      if (!recentStr) return [];
+      const recentIds: string[] = JSON.parse(recentStr);
+      return recentIds
+        .map(id => activePages.find(p => p.id === id))
+        .filter((p): p is Page => p !== undefined);
+    } catch (e) {
+      return [];
+    }
+  }, [activePages, recentPagesVersion]);
+
+  const favoritePages = useMemo(() => {
+    return activePages.filter((p) => p.isFavorite);
+  }, [activePages]);
+
   return {
     workspace: { ...workspace, pages: activePages },
     archivedPages,
@@ -506,8 +527,8 @@ export const useWorkspace = () => {
     deleteBlock,
     toggleFavorite,
     updateLastOpened,
-    getRecentPages,
-    getFavoritePages,
+    recentPages,
+    favoritePages,
     toggleSaveFailureMode,
     getSaveFailureMode,
     isLoading,
