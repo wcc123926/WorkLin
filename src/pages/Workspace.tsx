@@ -43,8 +43,8 @@ export const Workspace: React.FC = () => {
     updatePageProperties,
     toggleFavorite,
     updateLastOpened,
-    getRecentPages,
-    getFavoritePages,
+    recentPages,
+    favoritePages,
     isLoading,
     saveStatus,
     hasUnsavedChanges,
@@ -54,9 +54,6 @@ export const Workspace: React.FC = () => {
   const { toast } = useToast();
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const isMobile = useIsMobile();
-
-  const recentPages = useMemo(() => getRecentPages(), [getRecentPages]);
-  const favoritePages = useMemo(() => getFavoritePages(), [getFavoritePages]);
 
   const isLocalDev = import.meta.env.DEV || 
   import.meta.env.VITE_FIREBASE_PROJECT_ID === 'local-dev-project';
