@@ -49,19 +49,11 @@ export const Workspace: React.FC = () => {
     saveStatus,
     hasUnsavedChanges,
     forceSave,
-    simulateSaveError,
-    toggleSaveErrorMode,
   } = useWorkspace();
 
   const { toast } = useToast();
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const isMobile = useIsMobile();
-
-  useEffect(() => {
-    if (isMobile) {
-      setSidebarOpen(false);
-    }
-  }, [isMobile]);
 
   const recentPages = useMemo(() => getRecentPages(), [getRecentPages]);
   const favoritePages = useMemo(() => getFavoritePages(), [getFavoritePages]);
@@ -101,6 +93,12 @@ export const Workspace: React.FC = () => {
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [forceSave, toast]);
+
+  useEffect(() => {
+    if (isMobile && currentPageId) {
+      setSidebarOpen(false);
+    }
+  }, [currentPageId, isMobile]);
 
   useEffect(() => {
     if (currentPageId) {

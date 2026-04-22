@@ -301,11 +301,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   const handleToggleFavorite = (pageId: string) => {
     if (onToggleFavorite) {
-      onToggleFavorite(pageId);
       const page = pages.find(p => p.id === pageId);
+      const wasFavorite = page?.isFavorite;
+      onToggleFavorite(pageId);
       toast({
-        title: page?.isFavorite ? "Removed from favorites" : "Added to favorites",
-        description: page?.isFavorite ? "The page has been removed from your favorites." : "The page has been added to your favorites.",
+        title: wasFavorite ? "Removed from favorites" : "Added to favorites",
+        description: wasFavorite ? "The page has been removed from your favorites." : "The page has been added to your favorites.",
         duration: 2000,
       });
     }

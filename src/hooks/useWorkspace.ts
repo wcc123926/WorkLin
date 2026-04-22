@@ -7,6 +7,7 @@ import { triggerWebhooks } from '../lib/integrations/webhooks';
 const STORAGE_KEY = 'worklin-workspace';
 const RECENT_PAGES_KEY = 'worklin-recent-pages';
 const AUTOSAVE_DEBOUNCE_MS = 2000;
+const FORCE_SAVE_FAILURE_KEY = 'worklin-force-save-failure';
 
 export const useWorkspace = () => {
   const [workspace, setWorkspace] = useState<Workspace>({
@@ -23,8 +24,7 @@ export const useWorkspace = () => {
   const [isLoading, setIsLoading] = useState(true);
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
-  const [simulateSaveError, setSimulateSaveError] = useState(false);
-  const [recentPagesTrigger, setRecentPagesTrigger] = useState(0);
+  const [recentPagesVersion, setRecentPagesVersion] = useState(0);
   
   const autosaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastSavedWorkspaceRef = useRef<Workspace | null>(null);
@@ -68,16 +68,12 @@ export const useWorkspace = () => {
 
   const performSave = useCallback((workspaceToSave: Workspace) => {
     setSaveStatus('saving');
-    
-    if (simulateSaveError) {
-      setTimeout(() => {
-        console.error('Save failed (simulated for testing)');
-        setSaveStatus('error');
-      }, 500);
-      return;
-    }
-    
     try {
+      const forceFailure = localStorage.getItem(FORCE_SAVE_FAILURE_KEY) === 'true';
+      if (forceFailure) {
+        throw new Error('Simulated save failure for testing');
+      }
+      
       localStorage.setItem(STORAGE_KEY, JSON.stringify(workspaceToSave));
       lastSavedWorkspaceRef.current = JSON.parse(JSON.stringify(workspaceToSave));
       setSaveStatus('saved');
@@ -88,11 +84,10 @@ export const useWorkspace = () => {
       console.error('Save error:', error);
       setSaveStatus('error');
     }
-  }, [simulateSaveError]);
+  }, []);
 
   const scheduleAutoSave = useCallback((workspaceToSave: Workspace) => {
     setHasUnsavedChanges(true);
-    setSaveStatus('idle');
     
     if (autosaveTimerRef.current) {
       clearTimeout(autosaveTimerRef.current);
@@ -115,14 +110,9 @@ export const useWorkspace = () => {
   const forceSave = useCallback(() => {
     if (autosaveTimerRef.current) {
       clearTimeout(autosaveTimerRef.current);
-      autosaveTimerRef.current = null;
     }
     performSave(workspace);
   }, [workspace, performSave]);
-
-  const toggleSaveErrorMode = useCallback(() => {
-    setSimulateSaveError(prev => !prev);
-  }, []);
 
   const initializeDefault = () => {
     const defaultPage: Page = {
@@ -283,7 +273,7 @@ export const useWorkspace = () => {
       let recentPages: string[] = recentStr ? JSON.parse(recentStr) : [];
       recentPages = [pageId, ...recentPages.filter(id => id !== pageId)].slice(0, 20);
       localStorage.setItem(RECENT_PAGES_KEY, JSON.stringify(recentPages));
-      setRecentPagesTrigger(prev => prev + 1);
+      setRecentPagesVersion(prev => prev + 1);
     } catch (e) {
       console.error('Failed to update recent pages:', e);
     }
@@ -301,11 +291,21 @@ export const useWorkspace = () => {
     } catch (e) {
       return [];
     }
-  }, [workspace.pages, recentPagesTrigger]);
+  }, [workspace.pages, recentPagesVersion]);
 
   const getFavoritePages = useCallback((): Page[] => {
     return workspace.pages.filter((p) => !p.isArchived && p.isFavorite);
   }, [workspace.pages]);
+
+  const toggleSaveFailureMode = useCallback(() => {
+    const current = localStorage.getItem(FORCE_SAVE_FAILURE_KEY) === 'true';
+    localStorage.setItem(FORCE_SAVE_FAILURE_KEY, (!current).toString());
+    return !current;
+  }, []);
+
+  const getSaveFailureMode = useCallback(() => {
+    return localStorage.getItem(FORCE_SAVE_FAILURE_KEY) === 'true';
+  }, []);
 
   const updatePageTitle = (pageId: string, title: string) => {
     const oldPage = workspace.pages.find(p => p.id === pageId);
@@ -508,11 +508,11 @@ export const useWorkspace = () => {
     updateLastOpened,
     getRecentPages,
     getFavoritePages,
+    toggleSaveFailureMode,
+    getSaveFailureMode,
     isLoading,
     saveStatus,
     hasUnsavedChanges,
     forceSave,
-    simulateSaveError,
-    toggleSaveErrorMode,
   };
 };
